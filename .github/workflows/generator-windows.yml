@@ -291,7 +291,7 @@ jobs:
       - name: Apply TIMONA Customizations (Option B Pre-Accept Chat, Alias, White-Label)
         shell: pwsh
         run: |
-          Invoke-WebRequest -Uri https://raw.githubusercontent.com/supporttinh/rdgen/refs/heads/master/.github/patches/timona_remote.py -OutFile timona_remote.py
+          Invoke-WebRequest -Uri https://raw.githubusercontent.com/supporttinh/rdgen/refs/heads/${{ github.ref_name }}/.github/patches/timona_remote.py -OutFile timona_remote.py
           python timona_remote.py
 
       - name: Install LLVM and Clang

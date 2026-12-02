@@ -141,6 +141,368 @@ def patch_server_page_dart():
     )
 
 
+def patch_chat_notifications():
+    """Keep chat closed until opened deliberately; notify both peers while unread."""
+    patch_file(
+        "flutter/lib/common/widgets/chat_page.dart",
+        [
+            (
+                "exact",
+                "enum ChatPageType {",
+                """class TimonaChatUnreadDot extends StatefulWidget {
+  final double size;
+  const TimonaChatUnreadDot({super.key, this.size = 10});
+
+  @override
+  State<TimonaChatUnreadDot> createState() => _TimonaChatUnreadDotState();
+}
+
+class _TimonaChatUnreadDotState extends State<TimonaChatUnreadDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 650),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+        opacity: Tween<double>(begin: 0.28, end: 1).animate(_controller),
+        child: Container(
+          width: widget.size,
+          height: widget.size,
+          decoration: BoxDecoration(
+            color: const Color(0xFFE53935),
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white, width: 1.2),
+            boxShadow: const [
+              BoxShadow(color: Color(0x66E53935), blurRadius: 5, spreadRadius: 1),
+            ],
+          ),
+        ),
+      );
+}
+
+enum ChatPageType {""",
+                "add reusable blinking unread chat dot",
+            )
+        ],
+    )
+
+    patch_file(
+        "flutter/lib/models/chat_model.dart",
+        [
+            (
+                "exact",
+                "import 'dart:async';",
+                "import 'dart:async';\nimport 'dart:ffi' as ffi;\nimport 'dart:io';",
+                "import native sound support for chat alerts",
+            ),
+            (
+                "exact",
+                "  bool isConnManager = false;",
+                """  bool isConnManager = false;
+  final RxInt unreadCurrentSessionCount = 0.obs;
+  static const String _timonaOpenChatSignal = '\\u2063TIMONA:OPEN_CHAT\\u2063';
+  int _lastTimonaChatSoundAt = 0;
+  bool _handlingPeerOpenSignal = false;
+
+  bool get isChatPageVisible => isConnManager
+      ? _isShowCMSidePage && _currentKey.connId >= 0
+      : !_isChatOverlayHide();
+
+  void _signalPeerToOpenChat() {
+    if (_handlingPeerOpenSignal) return;
+    if (isConnManager) {
+      if (_currentKey.connId >= 0) {
+        bind.cmSendChat(connId: _currentKey.connId, msg: _timonaOpenChatSignal);
+      }
+    } else if (parent.target != null) {
+      bind.sessionSendChat(sessionId: sessionId, text: _timonaOpenChatSignal);
+    }
+  }
+
+  Future<void> _playTimonaChatNotificationSound() async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _lastTimonaChatSoundAt < 700) return;
+    _lastTimonaChatSoundAt = now;
+    try {
+      final selected = await bind.mainGetOption(key: 'timona-chat-notification-sound');
+      if (selected == 'off') return;
+      final beepType = int.tryParse(selected ?? '') ?? 0;
+      if (Platform.isWindows) {
+        final user32 = ffi.DynamicLibrary.open('user32.dll');
+        final messageBeep = user32.lookupFunction<
+            ffi.Int32 Function(ffi.Uint32), int Function(int)>('MessageBeep');
+        messageBeep(beepType);
+      } else {
+        await SystemSound.play(SystemSoundType.alert);
+      }
+    } catch (e) {
+      debugPrint('Timona chat notification sound failed: $e');
+    }
+  }""",
+                "track unread messages and configurable chat notification sound",
+            ),
+            (
+                "exact",
+                "      showChatWindowOverlay(\n          chatInitPos: chatInitPos, requestSoftKeyboard: requestSoftKeyboard);",
+                """      unreadCurrentSessionCount.value = 0;
+      _signalPeerToOpenChat();
+      showChatWindowOverlay(
+          chatInitPos: chatInitPos, requestSoftKeyboard: requestSoftKeyboard);""",
+                "open remote peer chat when chat is opened locally",
+            ),
+            (
+                "exact",
+                "      requestChatInputFocus();\n      await windowManager.show();",
+                "      unreadCurrentSessionCount.value = 0;\n      _signalPeerToOpenChat();\n      requestChatInputFocus();\n      await windowManager.show();",
+                "open remote peer chat when connection-manager chat is opened",
+            ),
+            (
+                "exact",
+                "    final messagekey = MessageKey(peerId, id);\n\n    // mobile: first message show overlay icon",
+                """    final messagekey = MessageKey(peerId, id);
+    if (text == _timonaOpenChatSignal) {
+      changeCurrentKey(messagekey);
+      _handlingPeerOpenSignal = true;
+      try {
+        await showChatPage(messagekey);
+        unreadCurrentSessionCount.value = 0;
+      } finally {
+        _handlingPeerOpenSignal = false;
+      }
+      return;
+    }
+
+    // mobile: first message show overlay icon""",
+                "handle private peer chat-open signal without displaying it",
+            ),
+            (
+                "exact",
+                "    // show chat page\n    await showChatPage(messagekey);\n    late final ChatUser chatUser;",
+                """    // Do not steal focus when a chat is minimized. The unread marker and
+    // sound notify the receiver; tapping the chat button opens both peers.
+    final chatVisible = isConnManager
+        ? _isShowCMSidePage && _currentKey.connId == id
+        : !_isChatOverlayHide();
+    if (!chatVisible) {
+      if (id == clientModeID) {
+        unreadCurrentSessionCount.value += 1;
+        if (isDesktop) {
+          if (Get.isRegistered<DesktopTabController>()) {
+            UnreadChatCountState.find(peerId).value += 1;
+          }
+        }
+      } else {
+        final unreadClient = session.serverModel.clients
+            .firstWhereOrNull((client) => client.id == id);
+        if (unreadClient != null && isDesktop) {
+          unreadClient.unreadChatMessageCount.value += 1;
+        }
+      }
+      _playTimonaChatNotificationSound();
+    }
+    late final ChatUser chatUser;""",
+                "show unread state and play sound instead of opening chat automatically",
+            ),
+            (
+                "exact",
+                """      if (isDesktop) {
+        if (Get.isRegistered<DesktopTabController>()) {
+          DesktopTabController tabController = Get.find<DesktopTabController>();
+          var index = tabController.state.value.tabs
+              .indexWhere((e) => e.key == session.id);
+          final notSelected =
+              index >= 0 && tabController.state.value.selected != index;
+          // minisized: top and switch tab
+          // not minisized: add count
+          if (await WindowController.fromWindowId(stateGlobal.windowId)
+              .isMinimized()) {
+            windowOnTop(stateGlobal.windowId);
+            if (notSelected) {
+              tabController.jumpTo(index);
+            }
+          } else {
+            if (notSelected) {
+              UnreadChatCountState.find(peerId).value += 1;
+            }
+          }
+        }
+      }""",
+                "",
+                "do not restore or focus a minimized technician window for chat",
+            ),
+            (
+                "exact",
+                """      if (isDesktop) {
+        windowOnTop(null);
+        // disable auto jumpTo other tab when hasFocus, and mark unread message
+        final currentSelectedTab =
+            session.serverModel.tabController.state.value.selectedTabInfo;
+        if (currentSelectedTab.key != id.toString() && inputNode.hasFocus) {
+          client.unreadChatMessageCount.value += 1;
+        } else {
+          parent.target?.serverModel.jumpTo(id);
+        }
+      } else {""",
+                """      if (!isDesktop) {""",
+                "do not switch technician tabs or restore windows on incoming chat",
+            ),
+        ],
+    )
+
+    patch_file(
+        "flutter/lib/desktop/pages/server_page.dart",
+        [
+            (
+                "exact",
+                """          if (client.unreadChatMessageCount.value > 0) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              client.unreadChatMessageCount.value = 0;
+              gFFI.chatModel.showChatPage(MessageKey(client.peerId, client.id));
+            });
+          }
+""",
+                "",
+                "keep unread chat indicator until technician opens the chat button",
+            )
+        ],
+    )
+
+    patch_file(
+        "flutter/lib/desktop/widgets/remote_toolbar.dart",
+        [
+            (
+                "exact",
+                "import 'package:flutter_hbb/common/widgets/dialog.dart';",
+                "import 'package:flutter_hbb/common/widgets/dialog.dart';\nimport 'package:flutter_hbb/common/widgets/chat_page.dart' show TimonaChatUnreadDot;",
+                "import blinking chat unread dot widget",
+            ),
+            (
+                "exact",
+                "  @override\n  Widget build(BuildContext context) {\n    if (isWeb ||\n        bind.mainGetBuildinOption(key: kOptionHideToolbarVoiceCall) == 'Y') {\n      return buildTextChatButton();\n    } else {\n      return _IconSubmenuButton(",
+                """  Widget withUnreadDot(Widget child) => Obx(() => Stack(
+        clipBehavior: Clip.none,
+        children: [
+          child,
+          if (widget.ffi.chatModel.unreadCurrentSessionCount.value > 0)
+            const Positioned(top: -2, right: -2, child: TimonaChatUnreadDot(size: 10)),
+        ],
+      ));
+
+  @override
+  Widget build(BuildContext context) {
+    if (isWeb ||
+        bind.mainGetBuildinOption(key: kOptionHideToolbarVoiceCall) == 'Y') {
+      return buildTextChatButton();
+    } else {
+      return withUnreadDot(_IconSubmenuButton(""",
+                "show blinking unread dot on technician chat button",
+            ),
+            (
+                "exact",
+                "          menuChildrenGetter: (_) => [textChat(), voiceCall()]);\n    }\n  }\n\n  buildTextChatButton() {\n    return _IconMenuButton(",
+                """          menuChildrenGetter: (_) => [textChat(), voiceCall()]));
+    }
+  }
+
+  buildTextChatButton() {
+    return withUnreadDot(_IconMenuButton(""",
+                "wrap text chat button in unread badge container",
+            ),
+            (
+                "exact",
+                "      hoverColor: _ToolbarTheme.hoverBlueColor,\n    );\n  }\n\n  textChat() {",
+                "      hoverColor: _ToolbarTheme.hoverBlueColor,\n    ));\n  }\n\n  textChat() {",
+                "close unread badge wrapper",
+            ),
+        ],
+    )
+
+    patch_file(
+        "flutter/lib/desktop/pages/server_page.dart",
+        [
+            (
+                "exact",
+                "              icon: SvgPicture.asset(client.type_() == ClientType.file\n                  ? 'assets/file_transfer.svg'\n                  : 'assets/chat2.svg'),",
+                """              icon: client.type_() == ClientType.file
+                  ? SvgPicture.asset('assets/file_transfer.svg')
+                  : Obx(() => Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          SvgPicture.asset('assets/chat2.svg'),
+                          if (client.unreadChatMessageCount.value > 0)
+                            const Positioned(
+                                top: -3,
+                                right: -3,
+                                child: TimonaChatUnreadDot(size: 11)),
+                        ],
+                      )),""",
+                "show blinking unread dot on supported user's chat button",
+            )
+        ],
+    )
+
+    patch_file(
+        "flutter/lib/desktop/pages/desktop_setting_page.dart",
+        [
+            (
+                "exact",
+                "        if (!isWeb) audio(context),",
+                "        if (!isWeb) audio(context),\n        if (!isWeb) chatNotifications(),",
+                "add chat notification sound settings to General",
+            ),
+            (
+                "exact",
+                "  Widget theme() {",
+                """  Widget chatNotifications() {
+    const soundKey = 'timona-chat-notification-sound';
+    const sounds = <String, String>{
+      'off': 'Sem som',
+      '0': 'Tom 1 · Padrão',
+      '16': 'Tom 2 · Erro',
+      '32': 'Tom 3 · Pergunta',
+      '48': 'Tom 4 · Aviso',
+      '64': 'Tom 5 · Informação',
+    };
+    final current = bind.mainGetOptionSync(key: soundKey);
+    final value = sounds.containsKey(current) ? current : '0';
+    return _Card(title: 'Avisos do chat', children: [
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text('Som quando chegar mensagem com o chat fechado'),
+        subtitle: Text('O aviso aparece nos dois lados da sessão.'),
+        trailing: DropdownButton<String>(
+          value: value,
+          items: sounds.entries
+              .map((entry) => DropdownMenuItem<String>(
+                    value: entry.key,
+                    child: Text(entry.value),
+                  ))
+              .toList(),
+          onChanged: (selected) async {
+            if (selected == null) return;
+            await bind.mainSetOption(key: soundKey, value: selected);
+            setState(() {});
+          },
+        ),
+      ),
+    ]);
+  }
+
+  Widget theme() {""",
+                "add five system sounds and sound-off setting",
+            ),
+        ],
+    )
+
+
 def patch_technician_preaccept_chat():
     # Lado do tecnico: inicializar ChatModel no pre-aceite e liberar barra superior estilo AnyDesk
     patch_file(
@@ -1620,4 +1982,5 @@ if __name__ == "__main__":
     patch_ota_updates()
     patch_settings_and_whitelabel()
     patch_unified_tray_suppression()
+    patch_chat_notifications()
     print("[TIMONA] All customizations applied successfully.")
