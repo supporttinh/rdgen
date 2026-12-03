@@ -764,14 +764,19 @@ def patch_technician_preaccept_chat():
 
     toolbarItems
         .add(_ControlMenu(id: widget.id, ffi: widget.ffi, state: widget.state));
-    toolbarItems.add(_DisplayMenu(
-      id: widget.id,
-      ffi: widget.ffi,
-      state: widget.state,
-      setFullscreen: _setFullscreen,
-    ));
+    if (bind.mainGetBuildinOption(key: kOptionHideToolbarDisplaySettings) !=
+        'Y') {
+      toolbarItems.add(_DisplayMenu(
+        id: widget.id,
+        ffi: widget.ffi,
+        state: widget.state,
+        setFullscreen: _setFullscreen,
+      ));
+    }
     // Do not show keyboard for camera connection type.
-    if (widget.ffi.connType == ConnType.defaultConn) {
+    if (widget.ffi.connType == ConnType.defaultConn &&
+        bind.mainGetBuildinOption(key: kOptionHideToolbarKeyboardSettings) !=
+            'Y') {
       toolbarItems.add(_KeyboardMenu(id: widget.id, ffi: widget.ffi));
     }
     toolbarItems.add(_ChatMenu(id: widget.id, ffi: widget.ffi));
@@ -883,17 +888,22 @@ def patch_technician_preaccept_chat():
       }
     })));
 
-    toolbarItems.add(preAcceptGuard(_DisplayMenu(
-      id: widget.id,
-      ffi: widget.ffi,
-      state: widget.state,
-      setFullscreen: _setFullscreen,
-    )));
+    if (bind.mainGetBuildinOption(key: kOptionHideToolbarDisplaySettings) !=
+        'Y') {
+      toolbarItems.add(preAcceptGuard(_DisplayMenu(
+        id: widget.id,
+        ffi: widget.ffi,
+        state: widget.state,
+        setFullscreen: _setFullscreen,
+      )));
+    }
     toolbarItems.add(_ChatMenu(id: widget.id, ffi: widget.ffi));
     toolbarItems.add(preAcceptGuard(
         _ControlMenu(id: widget.id, ffi: widget.ffi, state: widget.state)));
     // Do not show keyboard for camera connection type.
-    if (widget.ffi.connType == ConnType.defaultConn) {
+    if (widget.ffi.connType == ConnType.defaultConn &&
+        bind.mainGetBuildinOption(key: kOptionHideToolbarKeyboardSettings) !=
+            'Y') {
       toolbarItems
           .add(preAcceptGuard(_KeyboardMenu(id: widget.id, ffi: widget.ffi)));
     }
@@ -902,7 +912,6 @@ def patch_technician_preaccept_chat():
           .add(preAcceptGuard(_VoiceCallMenu(id: widget.id, ffi: widget.ffi)));
     }
     if (!isWeb) toolbarItems.add(preAcceptGuard(_RecordMenu()));
-    toolbarItems.add(_CloseMenu(id: widget.id, ffi: widget.ffi));
     final toolbarBorderRadius = useAnyDeskFullBar
         ? BorderRadius.zero
         : const BorderRadius.all(Radius.circular(4.0));""",
