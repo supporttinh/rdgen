@@ -294,6 +294,53 @@ jobs:
           Invoke-WebRequest -Uri https://raw.githubusercontent.com/supporttinh/rdgen/refs/heads/master/.github/patches/timona_remote.py -OutFile timona_remote.py
           python timona_remote.py
 
+      - name: Patch Timona Dev Test Behavior (require-login & disable-ota)
+        shell: python
+        run: |
+          import base64, json, os
+          from pathlib import Path
+          custom_b64 = os.environ.get('custom', '')
+          cfg = json.loads(base64.b64decode(custom_b64).decode('utf-8')) if custom_b64 else {}
+          ov = cfg.get('override-settings') or {}
+          df = cfg.get('default-settings') or {}
+          if ov.get('require-login') == 'Y' or df.get('require-login') == 'Y':
+              p = Path('flutter/lib/desktop/pages/desktop_home_page.dart')
+              t = p.read_text(encoding='utf-8')
+              imp_old = "import '../widgets/button.dart';"
+              imp_new = "import '../widgets/button.dart';\nimport '../../common/widgets/login.dart';"
+              assert imp_old in t, 'login import anchor not found'
+              t = t.replace(imp_old, imp_new, 1)
+              init_old = "  void initState() {\n    super.initState();"
+              init_new = """  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await Future.delayed(const Duration(milliseconds: 500));
+      while (mounted &&
+          !bind.isIncomingOnly() &&
+          !bind.isDisableAccount() &&
+          bind.mainGetLocalOption(key: 'access_token').isEmpty) {
+        await loginDialog();
+        if (bind.mainGetLocalOption(key: 'access_token').isNotEmpty) {
+          break;
+        }
+        await Future.delayed(const Duration(milliseconds: 300));
+      }
+    });"""
+              assert init_old in t, 'initState anchor not found'
+              t = t.replace(init_old, init_new, 1)
+              p.write_text(t, encoding='utf-8')
+              print('Patched require-login in desktop_home_page.dart')
+          if ov.get('disable-ota') == 'Y':
+              p = Path('flutter/lib/desktop/pages/desktop_home_page.dart')
+              t = p.read_text(encoding='utf-8')
+              t = t.replace(
+                  'if (updateUrl.isNotEmpty && !isCardClosed) {',
+                  'if (false && updateUrl.isNotEmpty && !isCardClosed) {',
+                  1,
+              )
+              p.write_text(t, encoding='utf-8')
+              print('Disabled prod OTA banner for local dev test build')
+
       - name: Install LLVM and Clang
         uses: KyleMayes/install-llvm-action@v1
         with:
